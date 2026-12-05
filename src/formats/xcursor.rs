@@ -53,7 +53,9 @@ enum ChunkType {
 #[derive(Debug, Clone, Copy)]
 #[repr(u32)]
 enum CommentRole {
+    #[expect(unused)]
     Copyright = 1,
+    #[expect(unused)]
     License = 2,
     Other = 3,
 }
@@ -82,8 +84,7 @@ struct XcursorHeader {
 #[derive(Debug, Clone, PartialEq)]
 struct TableOfContents {
     r#type: ChunkType,
-    /// Can be either the nominal size for
-    /// images or [`CommentRole`] for comments.
+    /// Can be either the nominal size for images or [`CommentRole`] for comments.
     subtype: u32,
     position: u32,
 }
