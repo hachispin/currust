@@ -43,7 +43,13 @@ use crate::{
     themes::theme::CursorTheme,
 };
 
-use anyhow::{Context, Result, anyhow};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
@@ -78,6 +84,42 @@ fn save_theme(mut theme: CursorTheme, args: &ParsedArgs) -> Result<()> {
     theme.save_as_x11_theme(&args.out)
 }
 
+fn stage_cursor(input: &Path, staging: &Path, args: &ParsedArgs) -> Result<()> {
+    let stem = input
+        .file_stem()
+        .ok_or_else(|| anyhow!("no file stem for cursor_file={}", input.display()))?;
+    let output = args.out.join(stem);
+
+    match fs::symlink_metadata(&output) {
+        Ok(meta) if meta.is_file() => {
+            let mut magic = [0; 4];
+
+            if fs::File::open(&output)?.read_exact(&mut magic).is_err() || &magic != b"Xcur" {
+                bail!(
+                    "refusing to overwrite a non-Xcursor file: {}",
+                    output.display()
+                );
+            }
+        }
+        Ok(_) => bail!("refusing to overwrite {}", output.display()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+
+    let mut cursor = GenericCursor::from_path(input)
+        .with_context(|| format!("while reading {} as cursor", input.display()))?;
+    scale_cursor(&mut cursor, args)?;
+
+    let file = fs::File::create_new(staging.join(stem)).with_context(|| {
+        format!(
+            "cannot create {} (check for duplicate output names)",
+            output.display()
+        )
+    })?;
+
+    cursor.write_xcursor(file)
+}
+
 fn main() -> Result<()> {
     let raw_args = Args::parse();
     let args = ParsedArgs::from_args(raw_args)?;
@@ -93,18 +135,17 @@ fn main() -> Result<()> {
         let theme = prompt_for_theme(&args.cursor_files)?;
         save_theme(theme, &args)?;
     } else {
-        args.cursor_files.par_iter().try_for_each(|f| {
-            let mut cursor = GenericCursor::from_path(f)
-                .with_context(|| format!("while reading f={} as cursor", f.display()))?;
+        let staging = tempfile::tempdir_in(&args.out)?;
+        args.cursor_files
+            .par_iter()
+            .try_for_each(|input| stage_cursor(input, staging.path(), &args))?;
 
-            let filename = args.out.join(
-                f.file_stem()
-                    .ok_or_else(|| anyhow!("no file stem for cursor_file={}", f.display()))?,
-            );
-
-            scale_cursor(&mut cursor, &args)?;
-            cursor.save_as_xcursor(filename)
-        })?;
+        for entry in staging.path().read_dir()? {
+            let entry = entry?;
+            let output = args.out.join(entry.file_name());
+            fs::rename(entry.path(), &output)
+                .with_context(|| format!("cannot install {}", output.display()))?;
+        }
     }
 
     Ok(())

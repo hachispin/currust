@@ -260,6 +260,78 @@ fn cursor_entry(size: u32, hotspot: (u16, u16)) -> IconDirEntry {
 }
 
 #[test]
+fn replaces_a_standalone_cursor_only_after_successful_conversion() {
+    let directory = tempdir().unwrap();
+    let dir = directory.path();
+    let input = dir.join("pointer.cur");
+    let output = dir.join("pointer");
+    let mut cursor = IconDir::new(ResourceType::Cursor);
+    cursor.add_entry(cursor_entry(32, (3, 4)));
+    cursor.write(File::create(&input).unwrap()).unwrap();
+    run_success(currust(&input, dir).args(["--scale-to", "2"]));
+    let before = fs::read(&output).unwrap();
+    assert_eq!(read_frames(&output).len(), 2);
+
+    run_failure(currust(&input, dir).args(["--scale-to", "65"]), "2080x2080");
+    assert_eq!(fs::read(&output).unwrap(), before);
+
+    run_success(&mut currust(&input, dir));
+    assert_eq!(
+        read_frames(&output),
+        [Frame {
+            size: 32,
+            dimensions: (32, 32),
+            hotspot: (3, 4),
+            delay: 0,
+        }]
+    );
+}
+
+#[test]
+fn refuses_to_replace_an_existing_source_or_follow_an_output_link() {
+    let directory = tempdir().unwrap();
+    let dir = directory.path();
+    let source = dir.join("pointer.cur");
+    let input = dir.join("pointer.cur.ani");
+    let cursor = animated_cursor([0, 1, 0], ANI_FRAME_HOTSPOTS);
+    fs::write(&input, &cursor).unwrap();
+    let mut original = IconDir::new(ResourceType::Cursor);
+    original.add_entry(cursor_entry(16, (2, 3)));
+    original.write(File::create(&source).unwrap()).unwrap();
+    let before = fs::read(&source).unwrap();
+
+    run_failure(&mut currust(&input, dir), "refusing to overwrite");
+    assert_eq!(fs::read(&source).unwrap(), before);
+
+    let link = dir.join("pointer");
+    std::os::unix::fs::symlink(&input, &link).unwrap();
+    run_failure(&mut currust(&source, dir), "refusing to overwrite");
+    assert!(link.is_symlink());
+    assert_eq!(fs::read(&input).unwrap(), cursor);
+}
+
+#[test]
+fn duplicate_cursor_destinations_leave_no_partial_batch() {
+    let directory = tempdir().unwrap();
+    let dir = directory.path();
+    let out = dir.join("out");
+    let first = dir.join("first.ani");
+    let second = dir.join("second.ani");
+    let duplicate = dir.join("second.cur");
+    fs::copy(fixture("neuro/Neuro help.ani"), &first).unwrap();
+    fs::copy(fixture("neuro/Neuro normal.ani"), &second).unwrap();
+    let mut cursor = IconDir::new(ResourceType::Cursor);
+    cursor.add_entry(cursor_entry(16, (2, 3)));
+    cursor.write(File::create(&duplicate).unwrap()).unwrap();
+
+    run_failure(
+        currust(&first, &out).arg(&second).arg(&duplicate),
+        "duplicate output names",
+    );
+    assert_eq!(fs::read_dir(out).unwrap().count(), 0);
+}
+
+#[test]
 fn adds_cur_sizes_and_preserves_native_images() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("multi-size.cur");
