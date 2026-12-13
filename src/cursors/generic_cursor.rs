@@ -242,21 +242,18 @@ impl GenericCursor {
             .rate
             .unwrap_or_else(|| vec![header.jiffy_rate; num_steps]);
 
-        // jiffies are 1/60th of a second
-        //
-        // NOTE: this might cause slight diffs compared
-        //       to other converters because of rounding
-        let delays_ms: Vec<u32> = delays_jiffies
-            .into_iter()
-            .map(|j| (j * 1000 + 30) / 60) // round by adding 30
-            .collect();
-
         let base_dims = Self::get_base_dimensions(&sequenced_icos);
         let mut base = Vec::new();
         let mut variants = Vec::<Vec<CursorImage>>::new();
         let mut step_sizes = Vec::new();
 
-        for (ico, delay) in sequenced_icos.iter().zip(delays_ms) {
+        for (ico, jiffies) in sequenced_icos.iter().zip(delays_jiffies) {
+            // Enforce the 60-second output limit before multiplying in u32.
+            if jiffies > 60 * 60 {
+                bail!("ANI delay of {jiffies} jiffies exceeds 60 seconds");
+            }
+
+            let delay = (jiffies * 1000 + 30) / 60;
             step_sizes.clear();
 
             for entry in ico.entries() {

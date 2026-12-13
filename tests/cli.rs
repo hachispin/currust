@@ -381,10 +381,15 @@ fn animated_cursor(sequence: [u32; 3], frame_hotspots: [&[(u16, u16)]; 2]) -> Ve
     let entries =
         frame_hotspots.map(|hotspots| hotspots.iter().map(|&spot| cursor_entry(8, spot)).collect());
 
-    ani_with_entries(&sequence, entries)
+    ani_with_timings(&sequence, entries, 6, Some(&[1, 6, 12]))
 }
 
-fn ani_with_entries(sequence: &[u32], entries: [Vec<IconDirEntry>; 2]) -> Vec<u8> {
+fn ani_with_timings(
+    sequence: &[u32],
+    entries: [Vec<IconDirEntry>; 2],
+    default_delay: u32,
+    rates: Option<&[u32]>,
+) -> Vec<u8> {
     let mut frames = b"fram".to_vec();
 
     for frame in entries {
@@ -401,12 +406,47 @@ fn ani_with_entries(sequence: &[u32], entries: [Vec<IconDirEntry>; 2]) -> Vec<u8
 
     let mut animation = b"ACON".to_vec();
     let steps = u32::try_from(sequence.len()).unwrap();
-    animation.extend(riff_numbers(b"anih", &[36, 2, steps, 0, 0, 0, 0, 6, 3]));
-    animation.extend(riff_numbers(b"rate", &[1, 6, 12][..sequence.len()]));
+    animation.extend(riff_numbers(
+        b"anih",
+        &[36, 2, steps, 0, 0, 0, 0, default_delay, 3],
+    ));
+
+    if let Some(rates) = rates {
+        animation.extend(riff_numbers(b"rate", rates));
+    }
+
     animation.extend(riff_numbers(b"seq ", sequence));
     animation.extend(riff_chunk(b"LIST", &frames));
 
     riff_chunk(b"RIFF", &animation)
+}
+
+#[test]
+fn checks_ani_delay_limit_before_converting_to_milliseconds() {
+    let directory = tempdir().unwrap();
+    let input = directory.path().join("delay.ani");
+    let out = directory.path().join("out");
+    let frames = || [vec![cursor_entry(8, (0, 0))], vec![cursor_entry(8, (1, 1))]];
+
+    for delay in [4_295_000, 3601, u32::MAX] {
+        for bytes in [
+            ani_with_timings(&[0, 1], frames(), delay, None),
+            ani_with_timings(&[0, 1], frames(), 6, Some(&[6, delay])),
+        ] {
+            fs::write(&input, bytes).unwrap();
+            run_failure(&mut currust(&input, &out), "exceeds 60 seconds");
+            assert!(!out.join("delay").exists());
+        }
+    }
+
+    let bytes = ani_with_timings(&[0, 1], frames(), u32::MAX, Some(&[3600, 6]));
+    fs::write(&input, bytes).unwrap();
+    run_success(&mut currust(&input, &out));
+    let delays: Vec<_> = read_frames(&out.join("delay"))
+        .iter()
+        .map(|f| f.delay)
+        .collect();
+    assert_eq!(delays, [60_000, 100]);
 }
 
 #[test]
@@ -421,15 +461,34 @@ fn requires_each_ani_size_at_every_step_regardless_of_entry_order() {
         [vec![small()], vec![large()]],
         [vec![small(), large()], vec![large()]],
     ] {
-        fs::write(&input, ani_with_entries(&[0, 1], frames)).unwrap();
+        fs::write(&input, ani_with_timings(&[0, 1], frames, 6, None)).unwrap();
         run_failure(&mut currust(&input, &out), "expected 2 frames per size");
         assert!(!out.join("sizes").exists());
     }
 
-    let frames = [vec![small(), large()], vec![large(), small()]];
-    fs::write(&input, ani_with_entries(&[0, 1], frames)).unwrap();
+    let frames = [
+        vec![small(), large()],
+        vec![cursor_entry(32, (5, 6)), cursor_entry(16, (7, 8))],
+    ];
+    let bytes = ani_with_timings(&[0, 1], frames, 6, Some(&[3, 6]));
+    fs::write(&input, bytes).unwrap();
     run_success(&mut currust(&input, &out));
-    assert_eq!(read_frames(&out.join("sizes")).len(), 4);
+
+    let mut decoded = read_frames(&out.join("sizes"));
+    decoded.sort_by_key(|f| f.size);
+    let playback: Vec<_> = decoded
+        .iter()
+        .map(|f| (f.size, f.hotspot, f.delay))
+        .collect();
+    assert_eq!(
+        playback,
+        [
+            (16, (1, 2), 50),
+            (16, (7, 8), 100),
+            (32, (3, 4), 50),
+            (32, (5, 6), 100),
+        ]
+    );
 }
 
 #[test]
