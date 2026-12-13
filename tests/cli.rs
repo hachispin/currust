@@ -378,13 +378,20 @@ fn riff_numbers(id: &[u8; 4], values: &[u32]) -> Vec<u8> {
 const ANI_FRAME_HOTSPOTS: [&[(u16, u16)]; 2] = [&[(1, 2)], &[(3, 4)]];
 
 fn animated_cursor(sequence: [u32; 3], frame_hotspots: [&[(u16, u16)]; 2]) -> Vec<u8> {
+    let entries =
+        frame_hotspots.map(|hotspots| hotspots.iter().map(|&spot| cursor_entry(8, spot)).collect());
+
+    ani_with_entries(&sequence, entries)
+}
+
+fn ani_with_entries(sequence: &[u32], entries: [Vec<IconDirEntry>; 2]) -> Vec<u8> {
     let mut frames = b"fram".to_vec();
 
-    for hotspots in frame_hotspots {
+    for frame in entries {
         let mut cursor = IconDir::new(ResourceType::Cursor);
 
-        for &hotspot in hotspots {
-            cursor.add_entry(cursor_entry(8, hotspot));
+        for entry in frame {
+            cursor.add_entry(entry);
         }
 
         let mut icon = Vec::new();
@@ -393,13 +400,36 @@ fn animated_cursor(sequence: [u32; 3], frame_hotspots: [&[(u16, u16)]; 2]) -> Ve
     }
 
     let mut animation = b"ACON".to_vec();
-    // The ANI header describes two stored frames and three sequenced playback steps.
-    animation.extend(riff_numbers(b"anih", &[36, 2, 3, 0, 0, 0, 0, 6, 3]));
-    animation.extend(riff_numbers(b"rate", &[1, 6, 12]));
-    animation.extend(riff_numbers(b"seq ", &sequence));
+    let steps = u32::try_from(sequence.len()).unwrap();
+    animation.extend(riff_numbers(b"anih", &[36, 2, steps, 0, 0, 0, 0, 6, 3]));
+    animation.extend(riff_numbers(b"rate", &[1, 6, 12][..sequence.len()]));
+    animation.extend(riff_numbers(b"seq ", sequence));
     animation.extend(riff_chunk(b"LIST", &frames));
 
     riff_chunk(b"RIFF", &animation)
+}
+
+#[test]
+fn requires_each_ani_size_at_every_step_regardless_of_entry_order() {
+    let directory = tempdir().unwrap();
+    let input = directory.path().join("sizes.ani");
+    let out = directory.path().join("out");
+    let small = || cursor_entry(16, (1, 2));
+    let large = || cursor_entry(32, (3, 4));
+
+    for frames in [
+        [vec![small()], vec![large()]],
+        [vec![small(), large()], vec![large()]],
+    ] {
+        fs::write(&input, ani_with_entries(&[0, 1], frames)).unwrap();
+        run_failure(&mut currust(&input, &out), "expected 2 frames per size");
+        assert!(!out.join("sizes").exists());
+    }
+
+    let frames = [vec![small(), large()], vec![large(), small()]];
+    fs::write(&input, ani_with_entries(&[0, 1], frames)).unwrap();
+    run_success(&mut currust(&input, &out));
+    assert_eq!(read_frames(&out.join("sizes")).len(), 4);
 }
 
 #[test]

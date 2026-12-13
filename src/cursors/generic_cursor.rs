@@ -285,6 +285,15 @@ impl GenericCursor {
             }
         }
 
+        // Each size can occur at most once per step. Comparing variants only
+        // to the base would miss equally short sequences from disjoint steps.
+        if base.len() != num_steps {
+            bail!(
+                "expected {num_steps} frames per size, got {} for the base",
+                base.len()
+            );
+        }
+
         variants.sort_unstable_by_key(|frames| frames[0].dimensions());
 
         Self::from_source(base, variants, info)
