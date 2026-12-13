@@ -210,6 +210,88 @@ fn resolves_windows_subdirectories_in_crs() {
 }
 
 #[test]
+fn replaces_the_whole_theme_with_a_fresh_export() {
+    let directory = tempdir().unwrap();
+    let dir = directory.path();
+    let out = dir.join("out");
+    let installer = dir.join("theme.crs");
+    fs::copy(fixture("neuro/Neuro help.ani"), dir.join("help.ani")).unwrap();
+    fs::copy(fixture("neuro/Neuro normal.ani"), dir.join("normal.ani")).unwrap();
+    fs::write(
+        &installer,
+        "[Arrow]\nPath=normal.ani\n[Help]\nPath=help.ani\n",
+    )
+    .unwrap();
+    run_success(&mut currust(&installer, &out));
+
+    let theme = fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    let index = theme.join("index.theme");
+    let cursors = theme.join("cursors");
+    assert_alias(&cursors, "left_ptr_help", "help");
+    let help = fs::read(cursors.join("help")).unwrap();
+    assert_ne!(fs::read(cursors.join("arrow")).unwrap(), help);
+    fs::write(cursors.join("hand"), &help).unwrap();
+    let original = fs::read_to_string(&index).unwrap();
+    assert!(!original.contains("# currust cursors:"));
+    fs::write(&index, "[Icon Theme]\nComment=custom\nInherits=Breeze\n").unwrap();
+    fs::write(theme.join("extra"), "old").unwrap();
+
+    fs::write(&installer, "[Arrow]\nPath=help.ani\n").unwrap();
+    run_success(&mut currust(&installer, &out));
+
+    assert_eq!(fs::read(cursors.join("default")).unwrap(), help);
+    assert_eq!(fs::read_to_string(&index).unwrap(), original);
+    assert!(!theme.join("extra").exists());
+    assert!(!cursors.join("hand").exists());
+    assert!(!cursors.join("help").exists());
+    assert!(!cursors.join("left_ptr_help").is_symlink());
+}
+
+#[test]
+fn protects_source_directories_and_symlinks_during_replacement() {
+    let directory = tempdir().unwrap();
+    let out = directory.path();
+    let installer = fixture("neuro/Install.inf");
+    let theme = out.join("Neuro-sama Cursor");
+    let nested = theme.join("cursors");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(theme.join("index.theme"), "[Icon Theme]").unwrap();
+    let source = nested.join("input.ANI");
+    let bytes = fs::read(fixture("neuro/Neuro help.ani")).unwrap();
+    fs::write(&source, &bytes).unwrap();
+
+    run_failure(
+        &mut currust(&installer, out),
+        "refusing to overwrite cursor source",
+    );
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+
+    let moved = out.join("elsewhere");
+    fs::rename(&theme, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &theme).unwrap();
+    run_failure(&mut currust(&installer, out), "refusing to overwrite");
+    assert!(theme.is_symlink());
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
+fn rejects_colliding_themes_and_standalone_files_before_publication() {
+    let directory = tempdir().unwrap();
+    let out = directory.path().join("out");
+    let installer = fixture("neuro/Install.inf");
+    let cursor = directory.path().join("Neuro-sama Cursor.ani");
+    fs::copy(fixture("neuro/Neuro normal.ani"), &cursor).unwrap();
+
+    for other in [&installer, &cursor] {
+        run_failure(
+            currust(&installer, &out).arg(other),
+            "duplicate output names",
+        );
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn keeps_unnamed_installer_themes_separate() {
     let directory = tempdir().unwrap();
     let first = Path::new("first/install.crs");
