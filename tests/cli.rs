@@ -194,6 +194,22 @@ fn converts_crs_theme() {
 }
 
 #[test]
+fn resolves_windows_subdirectories_in_crs() {
+    let directory = tempdir().unwrap();
+    let installer = directory.path().join("install.crs");
+    let nested = directory.path().join("Cursors");
+    let out = directory.path().join("out");
+    fs::create_dir(&nested).unwrap();
+    fs::copy(fixture("neuro/Neuro help.ani"), nested.join("help.ani")).unwrap();
+    fs::write(&installer, "[Help]\nPath=cursors\\help.ani\n").unwrap();
+
+    run_success(&mut currust(&installer, &out));
+
+    let theme = fs::read_dir(out).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(read_frames(&theme.join("cursors/help")).len(), 21);
+}
+
+#[test]
 fn keeps_unnamed_installer_themes_separate() {
     let directory = tempdir().unwrap();
     let first = Path::new("first/install.crs");

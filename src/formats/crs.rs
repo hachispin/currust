@@ -64,7 +64,7 @@ pub fn parse_crs_installer(crs_path: &Path) -> Result<Vec<CursorMapping>> {
             continue;
         };
 
-        let path = parent.join(relative);
+        let path = parent.join(relative.replace('\\', "/"));
 
         mappings.push(CursorMapping { role, path });
     }
