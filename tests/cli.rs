@@ -342,6 +342,29 @@ fn rejects_duplicate_nominal_sizes_when_scaling() {
 }
 
 #[test]
+fn rejects_invalid_scaled_dimensions_before_writing() {
+    let directory = tempdir().unwrap();
+    let input = directory.path().join("thin.cur");
+    let out = directory.path().join("out");
+    let mut image = IconImage::new(1, 32);
+    image.set_cursor_hotspot(Some((0, 0)));
+    let mut cursor = IconDir::new(ResourceType::Cursor);
+    cursor.add_entry(IconDirEntry::encode(&image).unwrap());
+    cursor.write(File::create(&input).unwrap()).unwrap();
+
+    for (scale, dimensions) in [("65", "65x2080"), ("0.5", "0x16")] {
+        run_failure(
+            currust(&input, &out).args(["--scale-to", scale]),
+            dimensions,
+        );
+        assert!(!out.join("thin").exists());
+    }
+
+    run_success(currust(&input, &out).args(["--scale-to", "64"]));
+    assert_eq!(read_frames(&out.join("thin"))[1].dimensions, (64, 2048));
+}
+
+#[test]
 fn rejects_duplicate_sizes_in_cur() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("duplicate.cur");

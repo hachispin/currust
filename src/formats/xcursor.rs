@@ -139,7 +139,6 @@ struct ImageChunk {
     #[bw(calc = versions::IMAGE)]
     version: u32,
 
-    // TODO: Validate this earlier.
     #[bw(assert(*width != 0 && *width <= 2048))]
     width: u32,
     #[bw(assert(*height != 0 && *height <= 2048))]

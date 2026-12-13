@@ -22,6 +22,14 @@ pub struct CursorImage {
 }
 
 impl CursorImage {
+    fn validate_dimensions(width: u32, height: u32) -> Result<()> {
+        if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
+            bail!("invalid cursor dimensions {width}x{height}: each side must be 1 to 2048 pixels");
+        }
+
+        Ok(())
+    }
+
     /// Constructor for a [`CursorImage`].
     ///
     /// ## Errors
@@ -38,14 +46,6 @@ impl CursorImage {
         rgba: Vec<u8>,
         delay: u32,
     ) -> Result<Self> {
-        if width == 0 {
-            bail!("width cannot be zero");
-        }
-
-        if height == 0 {
-            bail!("height cannot be zero")
-        }
-
         if hotspot_x > width {
             bail!("hotspot_x={hotspot_x} cannot be greater than width={width}");
         }
@@ -92,6 +92,8 @@ impl CursorImage {
             .cursor_hotspot()
             .context("failed to extract hotspot to construct CursorImage")?;
 
+        Self::validate_dimensions(entry.width(), entry.height())?;
+
         let rgba = entry
             .decode()
             .context("failed to decode RGBA to construct CursorImage")?
@@ -121,6 +123,8 @@ impl CursorImage {
     ) -> Result<Self> {
         let (w1, h1) = self.dimensions();
         let (w2, h2) = Self::scale_point((w1, h1), scale_factor);
+        Self::validate_dimensions(w2, h2)?;
+
         let (hx2, hy2) = Self::scale_point(self.hotspot(), scale_factor);
         let src = ImageRef::new(w1, h1, self.rgba(), PixelType::U8x4)?;
         let mut dst = Image::new(w2, h2, PixelType::U8x4);
