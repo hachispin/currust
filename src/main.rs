@@ -43,7 +43,9 @@ use crate::{
     themes::theme::CursorTheme,
 };
 
-use anyhow::{Context, Result, anyhow};
+use std::fs::{self, File};
+
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
@@ -93,18 +95,39 @@ fn main() -> Result<()> {
         let theme = prompt_for_theme(&args.cursor_files)?;
         save_theme(theme, &args)?;
     } else {
+        let staging = tempfile::tempdir_in(&args.out)?;
+
         args.cursor_files.par_iter().try_for_each(|f| {
+            let stem = f
+                .file_stem()
+                .ok_or_else(|| anyhow!("no file stem for cursor_file={}", f.display()))?;
+            let dest = args.out.join(stem);
+
+            // Stripping the last extension of e.g. arrow.cur.ani can name a source.
+            if dest.try_exists()?
+                && dest.extension().is_some_and(|ext| {
+                    ["cur", "ani", "inf", "crs"]
+                        .iter()
+                        .any(|e| ext.eq_ignore_ascii_case(e))
+                })
+            {
+                bail!("refusing to overwrite cursor source {}", dest.display());
+            }
+
+            let file = File::create_new(staging.path().join(stem)).with_context(|| {
+                format!("cannot create {} (duplicate output name?)", dest.display())
+            })?;
             let mut cursor = GenericCursor::from_path(f)
                 .with_context(|| format!("while reading f={} as cursor", f.display()))?;
-
-            let filename = args.out.join(
-                f.file_stem()
-                    .ok_or_else(|| anyhow!("no file stem for cursor_file={}", f.display()))?,
-            );
-
             scale_cursor(&mut cursor, &args)?;
-            cursor.save_as_xcursor(filename)
+
+            cursor.write_xcursor(file)
         })?;
+
+        for entry in staging.path().read_dir()? {
+            let entry = entry?;
+            fs::rename(entry.path(), args.out.join(entry.file_name()))?;
+        }
     }
 
     Ok(())

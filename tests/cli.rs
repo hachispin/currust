@@ -260,6 +260,52 @@ fn cursor_entry(size: u32, hotspot: (u16, u16)) -> IconDirEntry {
 }
 
 #[test]
+fn stripping_an_extension_cannot_overwrite_a_source_cursor() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("pointer.cur");
+    let input = dir.path().join("pointer.cur.ani");
+    let mut cursor = IconDir::new(ResourceType::Cursor);
+    cursor.add_entry(cursor_entry(16, (2, 3)));
+    cursor.write(File::create(&source).unwrap()).unwrap();
+    let original = fs::read(&source).unwrap();
+    fs::copy(fixture("neuro/Neuro help.ani"), &input).unwrap();
+
+    run_failure(&mut currust(&input, dir.path()), "refusing to overwrite");
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn duplicate_names_leave_the_previous_cursor_intact() {
+    let dir = tempdir().unwrap();
+    let first = dir.path().join("pointer.ani");
+    let second = dir.path().join("pointer.cur");
+    let output = dir.path().join("pointer");
+    fs::copy(fixture("neuro/Neuro help.ani"), &first).unwrap();
+    let mut cursor = IconDir::new(ResourceType::Cursor);
+    cursor.add_entry(cursor_entry(16, (2, 3)));
+    cursor.write(File::create(&second).unwrap()).unwrap();
+
+    run_success(currust(&first, dir.path()).args(["--scale-to", "2"]));
+    let original = fs::read(&output).unwrap();
+    run_failure(
+        currust(&first, dir.path()).arg(&second),
+        "duplicate output name",
+    );
+    assert_eq!(fs::read(&output).unwrap(), original);
+
+    run_success(&mut currust(&second, dir.path()));
+    assert_eq!(
+        read_frames(&output),
+        [Frame {
+            size: 16,
+            dimensions: (16, 16),
+            hotspot: (2, 3),
+            delay: 0,
+        }]
+    );
+}
+
+#[test]
 fn adds_cur_sizes_and_preserves_native_images() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("multi-size.cur");

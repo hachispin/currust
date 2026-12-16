@@ -202,7 +202,7 @@ impl CursorTheme {
             Err(e) => return Err(e.into()),
         }
 
-        cursor.save_as_xcursor(primary)?;
+        cursor.write_xcursor(File::create(primary)?)?;
 
         // relative symlink
         #[cfg(unix)]
