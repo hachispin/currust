@@ -296,12 +296,15 @@ impl GenericCursor {
         Self::from_source(base, variants, info)
     }
 
-    /// Writes `self` as Xcursor.
+    /// Saves `self` to `path` as Xcursor.
     ///
     /// ## Errors
     ///
     /// If filesystem operations fail, or if propagated from [`Xcursor`].
-    pub fn write_xcursor(&self, file: File) -> Result<()> {
+    pub fn save_as_xcursor<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+        let path = path.as_ref();
+        let file = File::create(path)?;
+
         // this line is pretty important. reduces syscalls by like 500x
         let mut writer = BufWriter::new(file);
 

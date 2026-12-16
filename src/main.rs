@@ -22,7 +22,6 @@
 
 pub mod cli;
 pub mod cursors;
-pub mod export;
 pub mod formats;
 pub mod fs_utils;
 pub mod themes;
@@ -43,8 +42,6 @@ use crate::{
     cursors::generic_cursor::GenericCursor,
     themes::theme::CursorTheme,
 };
-
-use std::{fs, path::Path};
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
@@ -73,56 +70,42 @@ fn scale_cursor(cursor: &mut GenericCursor, args: &ParsedArgs) -> Result<()> {
     Ok(())
 }
 
-fn stage_theme(mut theme: CursorTheme, staging: &Path, args: &ParsedArgs) -> Result<()> {
+fn save_theme(mut theme: CursorTheme, args: &ParsedArgs) -> Result<()> {
     theme
         .par_cursors_mut()
         .try_for_each(|cursor| scale_cursor(cursor, args))?;
 
-    theme.stage(staging)
-}
-
-fn stage_cursor(input: &Path, staging: &Path, args: &ParsedArgs) -> Result<()> {
-    let stem = input
-        .file_stem()
-        .ok_or_else(|| anyhow!("no file stem for cursor_file={}", input.display()))?;
-    let output = args.out.join(stem);
-
-    let mut cursor = GenericCursor::from_path(input)
-        .with_context(|| format!("while reading {} as cursor", input.display()))?;
-    scale_cursor(&mut cursor, args)?;
-
-    let file = fs::File::create_new(staging.join(stem)).with_context(|| {
-        format!(
-            "cannot create {} (check for duplicate output names)",
-            output.display()
-        )
-    })?;
-
-    cursor.write_xcursor(file)
+    theme.save_as_x11_theme(&args.out)
 }
 
 fn main() -> Result<()> {
     let raw_args = Args::parse();
     let args = ParsedArgs::from_args(raw_args)?;
 
-    // Reserve all names on the destination filesystem before publishing any output.
-    let staging = tempfile::tempdir_in(&args.out)?;
-
     args.installer_files.par_iter().try_for_each(|d| {
         let theme = CursorTheme::from_installer_file(d)
             .with_context(|| format!("while reading dir={} as theme", d.display()))?;
 
-        stage_theme(theme, staging.path(), &args)
+        save_theme(theme, &args)
     })?;
 
     if args.manual {
         let theme = prompt_for_theme(&args.cursor_files)?;
-        stage_theme(theme, staging.path(), &args)?;
+        save_theme(theme, &args)?;
     } else {
-        args.cursor_files
-            .par_iter()
-            .try_for_each(|input| stage_cursor(input, staging.path(), &args))?;
+        args.cursor_files.par_iter().try_for_each(|f| {
+            let mut cursor = GenericCursor::from_path(f)
+                .with_context(|| format!("while reading f={} as cursor", f.display()))?;
+
+            let filename = args.out.join(
+                f.file_stem()
+                    .ok_or_else(|| anyhow!("no file stem for cursor_file={}", f.display()))?,
+            );
+
+            scale_cursor(&mut cursor, &args)?;
+            cursor.save_as_xcursor(filename)
+        })?;
     }
 
-    export::publish(staging.path(), &args.out)
+    Ok(())
 }
