@@ -43,7 +43,10 @@ use crate::{
     themes::theme::CursorTheme,
 };
 
-use std::fs::{self, File};
+use std::{
+    fs::{self, File},
+    path::Path,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
@@ -72,31 +75,47 @@ fn scale_cursor(cursor: &mut GenericCursor, args: &ParsedArgs) -> Result<()> {
     Ok(())
 }
 
-fn save_theme(mut theme: CursorTheme, args: &ParsedArgs) -> Result<()> {
+fn save_theme(mut theme: CursorTheme, args: &ParsedArgs, staging: &Path) -> Result<()> {
     theme
         .par_cursors_mut()
         .try_for_each(|cursor| scale_cursor(cursor, args))?;
 
-    theme.save_as_x11_theme(&args.out)
+    theme.save_as_x11_theme(staging)
+}
+
+fn install(staging: &Path, out: &Path) -> Result<()> {
+    for entry in staging.read_dir()? {
+        let entry = entry?;
+        let dest = out.join(entry.file_name());
+
+        // Merge existing directories without following symlinks on either side.
+        if entry.file_type()?.is_dir() && dest.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            install(&entry.path(), &dest)?;
+        } else {
+            fs::rename(entry.path(), &dest)
+                .with_context(|| format!("cannot install {}", dest.display()))?;
+        }
+    }
+
+    Ok(())
 }
 
 fn main() -> Result<()> {
     let raw_args = Args::parse();
     let args = ParsedArgs::from_args(raw_args)?;
+    let staging = tempfile::tempdir_in(&args.out)?;
 
     args.installer_files.par_iter().try_for_each(|d| {
         let theme = CursorTheme::from_installer_file(d)
             .with_context(|| format!("while reading dir={} as theme", d.display()))?;
 
-        save_theme(theme, &args)
+        save_theme(theme, &args, staging.path())
     })?;
 
     if args.manual {
         let theme = prompt_for_theme(&args.cursor_files)?;
-        save_theme(theme, &args)?;
+        save_theme(theme, &args, staging.path())?;
     } else {
-        let staging = tempfile::tempdir_in(&args.out)?;
-
         args.cursor_files.par_iter().try_for_each(|f| {
             let stem = f
                 .file_stem()
@@ -123,12 +142,7 @@ fn main() -> Result<()> {
 
             cursor.write_xcursor(file)
         })?;
-
-        for entry in staging.path().read_dir()? {
-            let entry = entry?;
-            fs::rename(entry.path(), args.out.join(entry.file_name()))?;
-        }
     }
 
-    Ok(())
+    install(staging.path(), &args.out)
 }

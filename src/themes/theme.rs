@@ -11,7 +11,7 @@ use crate::{
 use std::{
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
-    io::{self, Write},
+    io::Write,
     path::{Path, PathBuf, absolute},
 };
 
@@ -138,7 +138,7 @@ impl CursorTheme {
         self.cursors.par_iter_mut().map(|(_, cursor)| cursor)
     }
 
-    /// Saves current theme in `dir`, which is created if it doesn't already exist.
+    /// Writes a new theme into the staging directory.
     ///
     /// This creates symlinks unless the target OS is Windows,
     /// in which case, a warning is logged and we continue.
@@ -148,9 +148,17 @@ impl CursorTheme {
     /// If writing Xcursor/symlinks fail.
     pub fn save_as_x11_theme(&self, dir: &Path) -> Result<()> {
         let sanitized = self.name.replace(['/', '\\', '.'], "_");
-        let theme_dir = dir.join(sanitized);
+
+        if Path::new(&sanitized).file_name() != Some(sanitized.as_ref()) {
+            bail!("invalid theme directory name {sanitized:?}");
+        }
+
+        let theme_dir = dir.join(&sanitized);
+        fs::create_dir(&theme_dir)
+            .with_context(|| format!("cannot create {sanitized} (duplicate output name?)"))?;
+
         let cursor_dir = theme_dir.join("cursors");
-        fs::create_dir_all(&cursor_dir)
+        fs::create_dir(&cursor_dir)
             .with_context(|| format!("failed to write cursor_dir={}", cursor_dir.display()))?;
 
         // TODO: Replace with direct writing of tar.gz to deal with less Windows nonsense.
@@ -195,36 +203,11 @@ impl CursorTheme {
         let aliases = get_symlinks(role);
         let primary = dir.join(aliases[0]);
 
-        match fs::symlink_metadata(&primary) {
-            Ok(metadata) if metadata.is_symlink() => fs::remove_file(&primary)?,
-            Ok(_) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
+        cursor.write_xcursor(File::create_new(primary)?)?;
 
-        cursor.write_xcursor(File::create(primary)?)?;
-
-        // relative symlink
         #[cfg(unix)]
         for symlink in &aliases[1..] {
-            use std::os::unix;
-
-            let path = dir.join(symlink);
-            match unix::fs::symlink(aliases[0], &path) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    fs::remove_file(&path)?;
-                    unix::fs::symlink(aliases[0], &path)
-                }
-                Err(e) => Err(e),
-            }
-            .with_context(|| {
-                format!(
-                    "failed to create symlink {} pointing to {}",
-                    path.display(),
-                    aliases[0]
-                )
-            })?;
+            std::os::unix::fs::symlink(aliases[0], dir.join(symlink))?;
         }
 
         Ok(())

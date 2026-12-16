@@ -210,6 +210,54 @@ fn resolves_windows_subdirectories_in_crs() {
 }
 
 #[test]
+fn merging_a_theme_overwrites_matching_files_and_keeps_omitted_roles() {
+    let dir = tempdir().unwrap();
+    let installer = dir.path().join("theme.crs");
+    let out = dir.path().join("out");
+    let source = dir.path().join("cursor.ani");
+    fs::copy(fixture("neuro/Neuro help.ani"), &source).unwrap();
+    fs::write(
+        &installer,
+        "[Arrow]\nPath=cursor.ani\n[Help]\nPath=cursor.ani\n",
+    )
+    .unwrap();
+    run_success(&mut currust(&installer, &out));
+
+    let theme = fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+    let cursors = theme.join("cursors");
+    let original = fs::read(cursors.join("arrow")).unwrap();
+    let index = theme.join("index.theme");
+    let metadata = fs::read(&index).unwrap();
+    fs::write(&index, "edited").unwrap();
+    fs::write(theme.join("notes"), "keep me").unwrap();
+
+    fs::copy(fixture("neuro/Neuro normal.ani"), &source).unwrap();
+    fs::write(&installer, "[Arrow]\nPath=cursor.ani\n").unwrap();
+    run_success(&mut currust(&installer, &out));
+
+    assert_ne!(fs::read(cursors.join("arrow")).unwrap(), original);
+    assert_alias(&cursors, "default", "arrow");
+    assert_eq!(fs::read(cursors.join("help")).unwrap(), original);
+    assert_alias(&cursors, "left_ptr_help", "help");
+    assert_eq!(fs::read(index).unwrap(), metadata);
+    assert_eq!(fs::read_to_string(theme.join("notes")).unwrap(), "keep me");
+}
+
+#[test]
+fn rejects_a_theme_and_cursor_sharing_an_output_name() {
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("out");
+    let cursor = dir.path().join("Neuro-sama Cursor.ani");
+    fs::copy(fixture("neuro/Neuro help.ani"), &cursor).unwrap();
+
+    run_failure(
+        currust(&fixture("neuro/Install.inf"), &out).arg(&cursor),
+        "duplicate output name",
+    );
+    assert_eq!(fs::read_dir(out).unwrap().count(), 0);
+}
+
+#[test]
 fn keeps_unnamed_installer_themes_separate() {
     let directory = tempdir().unwrap();
     let first = Path::new("first/install.crs");

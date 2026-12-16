@@ -102,9 +102,10 @@ pub struct Args {
     #[arg(long, value_parser, num_args(1..), value_name = "F64_SCALE_FACTORS")]
     scale_to: Vec<f64>,
 
-    /// The directory to place the parsed themes/files.
+    /// Write cursors and merge themes into this directory.
     ///
-    /// If the provided path doesn't exist yet, this attempts to create it, including parents.
+    /// Creates missing directories. Overwrites matching files and symlinks, including
+    /// index.theme. Other files remain, including cursors omitted from the new theme.
     #[arg(short, long, default_value = "./")]
     out: PathBuf,
 }
